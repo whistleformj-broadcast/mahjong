@@ -80,6 +80,7 @@ const ST={open:{t:'確定開',c:'#37D08A'},tentative:{t:'暫定',c:'#E6B84A'},of
 let schedule=[], signups={};
 let db={roster:[], sessions:[], adjustments:[], baselines:{}};
 let curTab='schedule';
+let _fbReady=false, statsLoaded=false, statsLoading=false;
 
 function asArray(v){return Array.isArray(v)?v.filter(Boolean):Object.values(v||{}).filter(Boolean);}
 function esc(s){return (''+(s||'')).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
@@ -159,7 +160,7 @@ function showTab(t){
   document.getElementById('stats').style.display = t==='stats'?'block':'none';
   document.getElementById('tabSchedule').classList.toggle('active',t==='schedule');
   document.getElementById('tabStats').classList.toggle('active',t==='stats');
-  if(t==='stats')renderStats();
+  if(t==='stats')loadStats();
 }
 
 /* ===== 開播行程 ===== */
@@ -202,6 +203,24 @@ function render(){
   }).join('');
 }
 
+/* ===== 累積戰績:切到此分頁時才讀一次(不每把重抓,大幅省流量)===== */
+function loadStats(force){
+  const el=document.getElementById('stats'); if(!el)return;
+  if(!_fbReady){ el.innerHTML='<div class="empty">連線中…</div>'; return; }
+  if(statsLoaded&&!force){ renderStats(); return; }
+  if(statsLoading) return;
+  statsLoading=true;
+  if(!statsLoaded) el.innerHTML='<div class="empty">載入戰績中… 🀄</div>';
+  const R='rooms/'+ROOM_ID+'/';
+  const ref=p=>firebase.database().ref(R+p).once('value');
+  Promise.all([ref('roster'),ref('sessions'),ref('adjustments'),ref('baselines')]).then(function(r){
+    db.roster=asArray(r[0].val());
+    const sv=r[1].val(); db.sessions=Array.isArray(sv)?sv:Object.values(sv||{});
+    const av=r[2].val(); db.adjustments=Array.isArray(av)?av:Object.values(av||{});
+    db.baselines=r[3].val()||{};
+    statsLoaded=true; statsLoading=false; renderStats();
+  }).catch(function(e){ statsLoading=false; el.innerHTML='<div class="empty">讀取失敗,請按🔄重試</div>'; });
+}
 /* ===== 累積戰績大表 ===== */
 function avg(n,j){return (j>0)?(n/j).toFixed(2):'–';}
 function renderStats(){
@@ -211,7 +230,8 @@ function renderStats(){
   if(!rows.length){ el.innerHTML='<div class="empty">還沒有戰績資料 🀄</div>'; return; }
   const cls=v=>v>0?'pos':(v<0?'neg':'');
   const sign=v=>(v>0?'+':'')+v;
-  let html='<div class="stcard"><table class="st"><thead><tr>'
+  let html='<div style="text-align:center;margin-bottom:12px"><button onclick="loadStats(true)" style="background:#2E8B62;color:#fff;border:none;border-radius:8px;padding:8px 18px;font-size:14px;font-weight:700;cursor:pointer">🔄 重新整理</button></div>';
+  html+='<div class="stcard"><table class="st"><thead><tr>'
     +'<th>#</th><th style="text-align:left">玩家</th><th>總分</th><th>將</th><th>自摸率</th><th>胡牌率</th><th>放槍率</th>'
     +'</tr></thead><tbody>';
   rows.forEach((p,i)=>{
@@ -226,7 +246,7 @@ function renderStats(){
     +'</tr>';
   });
   html+='</tbody></table></div>';
-  html+='<div class="stnote">總分正=紅、負=綠 · 自摸率/胡牌率/放槍率＝次數÷將數(每將平均)· 含補登與歸檔累計 · 即時更新</div>';
+  html+='<div class="stnote">總分正=紅、負=綠 · 自摸率/胡牌率/放槍率＝次數÷將數(每將平均)· 含補登與歸檔累計 · 開啟分頁時更新(可按🔄重新整理)</div>';
   el.innerHTML=html;
 }
 
@@ -238,12 +258,11 @@ function renderStats(){
     if(!user)return;
     document.getElementById('badge').textContent='🟢 已連線';
     const R='rooms/'+ROOM_ID+'/';
+    // 行程/報名資料小 → 維持即時監聽;歷史戰績很大且每把都變動 → 改成切到「累積戰績」分頁時才讀一次(省流量)
     firebase.database().ref(R+'schedule').on('value',s=>{ schedule=asArray(s.val()); render(); });
     firebase.database().ref(R+'signups').on('value',s=>{ signups=s.val()||{}; render(); });
-    firebase.database().ref(R+'roster').on('value',s=>{ db.roster=asArray(s.val()); if(curTab==='stats')renderStats(); });
-    firebase.database().ref(R+'sessions').on('value',s=>{ const v=s.val(); db.sessions=Array.isArray(v)?v:Object.values(v||{}); if(curTab==='stats')renderStats(); });
-    firebase.database().ref(R+'adjustments').on('value',s=>{ const v=s.val(); db.adjustments=Array.isArray(v)?v:Object.values(v||{}); if(curTab==='stats')renderStats(); });
-    firebase.database().ref(R+'baselines').on('value',s=>{ db.baselines=s.val()||{}; if(curTab==='stats')renderStats(); });
+    _fbReady=true;
+    if(curTab==='stats')loadStats();
   });
   // 每分鐘重繪一次,讓過了開播時間的場次自動消失
   setInterval(render,60000);
