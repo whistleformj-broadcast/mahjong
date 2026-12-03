@@ -381,7 +381,7 @@ body.greenscreen .ov-foot{display:none}
 
 <div id="idleBanner" style="display:none;position:fixed;top:0;left:0;right:0;z-index:99998;background:#D8A94E;color:#1a1a1a;text-align:center;padding:10px 12px;font-weight:800;font-size:15px;box-shadow:0 2px 10px rgba(0,0,0,.4)">⏰ 已閒置 20 分鐘。若已打完請按「結束本場」;再閒置 10 分鐘會自動結束並歸檔。 <button class="btn" style="padding:4px 12px;margin:0 4px" onclick="endSession()">結束本場</button> <button class="btn btn-outline" style="padding:4px 12px" onclick="dismissIdle()">繼續打</button></div>
   <div class="topbar">
-  <h1>🀄 麻將直播記分板 <span style="font-size:11px;color:#8FD0FF;font-weight:600;vertical-align:middle">v1204-0132・b74排行固定列高</span></h1>
+  <h1>🀄 麻將直播記分板 <span style="font-size:11px;color:#8FD0FF;font-weight:600;vertical-align:middle">v1204-0210・b75回穩(歷史存rooms)</span></h1>
   <span id="connBadge">⚪ 初始化中…</span><span id="scoreModeBadge">純計分模式</span>
   <span id="lastWriteInfo" style="font-size:11px;color:rgba(246,241,227,.5);margin-left:8px"></span>
   <div class="tabs">
@@ -836,9 +836,9 @@ function toast(msg){
 }
 let boardRef=null, _boardCache=null, _boardMigrated=false;
 let archiveRef=null, _archived=[], _sessMigrated=false;
-function allSessions(){ const seen={},out=[]; (_archived||[]).concat(db.sessions||[]).forEach(s=>{ if(s&&s.id&&!seen[s.id]){seen[s.id]=1;out.push(s);} }); return out; }
+function allSessions(){ return db.sessions||[]; }
 function normalizeBoardObj(v){ v=(v&&typeof v==='object')?v:{}; v.slides=Array.isArray(v.slides)?v.slides:[]; if(typeof v.secs!=='number')v.secs=8; if(typeof v.on!=='boolean')v.on=false; return v; }
-function saveBoard(){ try{ if(boardRef) boardRef.set(db.board); }catch(e){ console.error('saveBoard',e); } try{ localStorage.setItem(KEY,JSON.stringify(db)); }catch(e){} }
+function saveBoard(){ save(); }
 function normalize(d){
   d=d||{};
   d.build=+d.build||0;               // 版本序號(偵測前後台不一致)
@@ -849,7 +849,10 @@ function normalize(d){
   d.signups=(d.signups&&typeof d.signups==='object')?d.signups:{};
   d.migi=(d.migi&&typeof d.migi==='object')?d.migi:{};
   d.special=(d.special&&typeof d.special==='object')?d.special:{};
-  d.board=normalizeBoardObj(_boardCache||d.board);  // 公布欄改由獨立節點 boards/ROOM_ID 供應,root 快照不覆蓋它
+  d.board=(d.board&&typeof d.board==='object')?d.board:{};
+  d.board.slides=Array.isArray(d.board.slides)?d.board.slides:[];
+  if(typeof d.board.secs!=='number')d.board.secs=8;
+  if(typeof d.board.on!=='boolean')d.board.on=false;
   d.adjustments=Array.isArray(d.adjustments)?d.adjustments:[];
   d.baselines=(d.baselines&&typeof d.baselines==='object')?d.baselines:{};              // 每日報名名單
   d.roster=Array.isArray(d.roster)?d.roster:Object.values(d.roster||{});
@@ -923,29 +926,13 @@ function initStore(){
     firebase.auth().onAuthStateChanged(user=>{
       if(!user)return;
       fbRef=firebase.database().ref('rooms/'+ROOM_ID);
-      boardRef=firebase.database().ref('boards/'+ROOM_ID);
-      archiveRef=firebase.database().ref('archive/'+ROOM_ID+'/sessions');
-      archiveRef.on('value',as=>{ const v=as.val(); _archived=v?Object.keys(v).map(k=>v[k]).filter(Boolean):[]; if(typeof render==='function')render(); });
-      boardRef.on('value',bs=>{
-        _boardCache=normalizeBoardObj(bs.val());
-        db.board=_boardCache;
-        try{ localStorage.setItem(KEY,JSON.stringify(db)); }catch(e){}
-        if(typeof renderBoardAdmin==='function')renderBoardAdmin();
-        if(typeof ingestBoard==='function')ingestBoard();
-        if(typeof slideshow!=='undefined' && slideshow && typeof ovMode!=='undefined' && ovMode==='board' && typeof render==='function')render();
-      });
       fbRef.on('value',snap=>{
         fbReady=true;
         applyingRemote=true;
         _cloudBuild=+((snap.val()||{}).build||0);
-        const _rawBoard=(snap.val()||{}).board;   // 在 normalize 前先抓原始 board(normalize 會改寫 snap 內容)
         db=normalize(snap.val());
-        // 公布欄已獨立;把即時房間裡殘留的舊 board 一次搬到 boards/ROOM_ID,再從房間移除(只搬一次)
-        try{ if(!_boardMigrated && _rawBoard && _rawBoard.slides && _rawBoard.slides.length){ _boardMigrated=true; if(boardRef) boardRef.set(_rawBoard); if(fbRef) fbRef.child('board').remove(); } }catch(e){}
         applyingRemote=false;
         _pushed=JSON.parse(JSON.stringify(db));   // 與雲端同步的基準
-        // 步驟2:把「已打完」的場次(非進行中)搬到歷史節點 archive/ROOM_ID/sessions(以 id 為鍵,冪等不重複),即時房間只留進行中那場
-        try{ if(!_sessMigrated && archiveRef && Array.isArray(db.sessions)){ const _fin=db.sessions.filter(s=>s&&s.id&&s.id!==db.currentId); if(_fin.length){ _sessMigrated=true; const _u={}; _fin.forEach(s=>_u[s.id]=s); archiveRef.update(_u); db.sessions=db.sessions.filter(s=>s&&s.id===db.currentId); save(); } } }catch(e){}
         lastActivity=Date.now(); if(idlePrompted){idlePrompted=false;hideIdleBanner();}  // 別台在記=有活動,重設閒置
         if(typeof _schedSnap!=='undefined'&&_schedSnap===null)_schedSnap=schedMapNow();
         localStorage.setItem(KEY,JSON.stringify(db));
@@ -983,7 +970,7 @@ function buildSaveDiff(){
   const cur=JSON.parse(JSON.stringify(db));
   const prev=_pushed||{};
   const updates={};
-  const TOP=['roster','currentId','overlayPos','fontSummary','fontCards','fx','schedule','signups','adjustments','baselines','build','savedLayout','rescaled20','migi','special'];  // board 已移到獨立節點 boards/ROOM_ID,不放即時房間
+  const TOP=['roster','currentId','overlayPos','fontSummary','fontCards','fx','schedule','signups','adjustments','baselines','build','savedLayout','rescaled20','migi','special','board'];
   TOP.forEach(k=>{ if(JSON.stringify(cur[k])!==JSON.stringify(prev[k])) updates[k]=(cur[k]===undefined?null:cur[k]); });
   const cs=cur.sessions||[], ps=prev.sessions||[];
   if(cs.length<ps.length){ updates['sessions']=cs; }            // 有刪場 → 整包寫(較少見)
@@ -1293,11 +1280,7 @@ function confirmReseat(){
   save();updateForm();
   toast('✓ 第 '+curJ+' 將座位已設定,直播畫面切回實況');
 }
-function doEndSession(){
-  const s=curSession();
-  if(s && archiveRef){ archiveRef.child(s.id).set(s); _archived=_archived.filter(x=>x.id!==s.id).concat([s]); db.sessions=db.sessions.filter(x=>x.id!==s.id); }
-  db.currentId=null; db.migi={}; save();
-}
+function doEndSession(){ db.currentId=null; db.migi={}; save(); }
 async function endSession(){
   const s=curSession();if(!s)return;
   const r=replay(s);
@@ -1310,8 +1293,7 @@ async function endSession(){
 }
 async function deleteSession(id){
   if(!await uiConfirm('刪除這場牌局?累積戰績會同步扣除。','刪除','取消'))return;
-  if((db.sessions||[]).some(s=>s.id===id)) db.sessions=db.sessions.filter(s=>s.id!==id);
-  if((_archived||[]).some(s=>s.id===id)){ _archived=_archived.filter(s=>s.id!==id); if(archiveRef)archiveRef.child(id).remove(); }
+  db.sessions=db.sessions.filter(s=>s.id!==id);
   if(db.currentId===id)db.currentId=null;
   save();
   toast('已刪除該場牌局');
@@ -2153,7 +2135,7 @@ function renderOverlay(){
     pill.textContent='● 自動輪播中 · 下一張:'+(nx.mode==='today'?'今日戰績':nx.mode==='schedule'?'接下來三週行程':nx.mode==='board'?'公布欄':'總累積排行'+(nx.page!=null&&slideSeq.filter(x=>x.mode==='lifetime').length>1?' 第'+(nx.page+1)+'頁':''));
   }else if(pill){pill.textContent='● 自動輪播中';}
 }
-const BUILD=74;                 // 每次改版 +1,用來偵測前後台版本不一致
+const BUILD=75;                 // 每次改版 +1,用來偵測前後台版本不一致
 function checkStale(){
   const el=document.getElementById('staleBanner');if(!el)return;
   const remote=+((typeof db!=='undefined'&&db&&db.build)||0);
@@ -2496,13 +2478,8 @@ async function restoreBackup(k){
     await backupNow('還原前現況');
     const snap=await firebase.database().ref('mj_backups/'+ROOM_ID+'/'+k).once('value');
     const b=snap.val(); if(!b){toast('找不到該備份');return;}
-    const _all=b.sessions||[]; db.currentId=b.currentId||null;
-    db.sessions=_all.filter(s=>s&&s.id===db.currentId);
-    const _fin=_all.filter(s=>s&&s.id!==db.currentId); _archived=_fin;
-    if(archiveRef){ const _m={}; _fin.forEach(s=>_m[s.id]=s); archiveRef.set(_m); }
-    _sessMigrated=true;
-    db.roster=b.roster||[]; db.adjustments=b.adjustments||[];
-    db.baselines=b.baselines||{}; db.schedule=b.schedule||[]; db.signups=b.signups||{};
+    db.roster=b.roster||[]; db.sessions=b.sessions||[]; db.adjustments=b.adjustments||[];
+    db.baselines=b.baselines||{}; db.currentId=b.currentId||null; db.schedule=b.schedule||[]; db.signups=b.signups||{};
     save();
     toast('✓ 已還原到 '+new Date(+k).toLocaleString());
   }catch(e){ toast('還原失敗:'+((e&&e.message)||e)); }
