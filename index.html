@@ -381,7 +381,7 @@ body.greenscreen .ov-foot{display:none}
 
 <div id="idleBanner" style="display:none;position:fixed;top:0;left:0;right:0;z-index:99998;background:#D8A94E;color:#1a1a1a;text-align:center;padding:10px 12px;font-weight:800;font-size:15px;box-shadow:0 2px 10px rgba(0,0,0,.4)">⏰ 已閒置 20 分鐘。若已打完請按「結束本場」;再閒置 10 分鐘會自動結束並歸檔。 <button class="btn" style="padding:4px 12px;margin:0 4px" onclick="endSession()">結束本場</button> <button class="btn btn-outline" style="padding:4px 12px" onclick="dismissIdle()">繼續打</button></div>
   <div class="topbar">
-  <h1>🀄 麻將直播記分板 <span style="font-size:11px;color:#8FD0FF;font-weight:600;vertical-align:middle">v1204-0210・b75回穩(歷史存rooms)</span></h1>
+  <h1>🀄 麻將直播記分板 <span style="font-size:11px;color:#8FD0FF;font-weight:600;vertical-align:middle">v1207・b77年度封存</span></h1>
   <span id="connBadge">⚪ 初始化中…</span><span id="scoreModeBadge">純計分模式</span>
   <span id="lastWriteInfo" style="font-size:11px;color:rgba(246,241,227,.5);margin-left:8px"></span>
   <div class="tabs">
@@ -623,6 +623,18 @@ body.greenscreen .ov-foot{display:none}
   </div>
 
   <div class="panel">
+    <h2>🏆 年度封存</h2>
+    <div style="font-size:13px;color:rgba(246,241,227,.7);line-height:1.6;margin-bottom:10px">把目前整年的戰績凍結成一份「年度榜」(隨時可瀏覽),然後所有分數歸零,新的一年重新累積。<b>玩家名單會保留</b>,歷史不會消失(凍結在年度榜裡)。<b>封存前請先結束進行中的牌局。</b>系統會<b>先確認年度榜寫入成功,才歸零</b>,不會兩頭空。</div>
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
+      <input id="yearLabel" placeholder="年度名稱(例:2026)" style="padding:8px 10px;border-radius:8px;border:1px solid rgba(246,241,227,.25);background:rgba(0,0,0,.2);color:#F6F1E3;width:170px">
+      <button class="btn" style="background:#C8873F;color:#fff" onclick="yearEndArchive()">📦 封存並歸零</button>
+      <button class="btn btn-outline" onclick="renderYearbooks()">🔄 載入年度列表</button>
+    </div>
+    <div id="yearbookList" style="font-size:13px"></div>
+    <div id="yearbookView" style="margin-top:12px"></div>
+  </div>
+
+  <div class="panel">
     <h2>累積總戰績(所有牌局)</h2>
     <table>
       <thead><tr><th>排名</th><th>玩家</th><th>將數</th><th>累積總分</th><th>自摸</th><th>胡牌</th><th>放槍</th><th>將均</th></tr></thead>
@@ -836,7 +848,8 @@ function toast(msg){
 }
 let boardRef=null, _boardCache=null, _boardMigrated=false;
 let archiveRef=null, _archived=[], _sessMigrated=false;
-function allSessions(){ return db.sessions||[]; }
+let yearbookRef=null;
+function allSessions(){ const seen={},out=[]; (_archived||[]).concat(db.sessions||[]).forEach(s=>{ if(s&&s.id&&!seen[s.id]){seen[s.id]=1;out.push(s);} }); return out; }
 function normalizeBoardObj(v){ v=(v&&typeof v==='object')?v:{}; v.slides=Array.isArray(v.slides)?v.slides:[]; if(typeof v.secs!=='number')v.secs=8; if(typeof v.on!=='boolean')v.on=false; return v; }
 function saveBoard(){ save(); }
 function normalize(d){
@@ -926,6 +939,9 @@ function initStore(){
     firebase.auth().onAuthStateChanged(user=>{
       if(!user)return;
       fbRef=firebase.database().ref('rooms/'+ROOM_ID);
+      archiveRef=firebase.database().ref('archive/'+ROOM_ID+'/sessions');
+      yearbookRef=firebase.database().ref('archive/'+ROOM_ID+'/yearbooks');
+      archiveRef.on('value',as=>{ const v=as.val(); _archived=v?Object.keys(v).map(k=>v[k]).filter(Boolean):[]; if(typeof render==='function')try{render()}catch(e){} });
       fbRef.on('value',snap=>{
         fbReady=true;
         applyingRemote=true;
@@ -933,6 +949,18 @@ function initStore(){
         db=normalize(snap.val());
         applyingRemote=false;
         _pushed=JSON.parse(JSON.stringify(db));   // 與雲端同步的基準
+        /* ── 一次性歷史歸檔(硬化:先確認 archive 寫入成功,才從 rooms 移除;寫失敗則原地不動,歷史留 rooms)── */
+        if(!_sessMigrated && archiveRef && fbReady && Array.isArray(db.sessions)){
+          const _fin=db.sessions.filter(x=>x&&x.id&&x.id!==db.currentId);
+          if(_fin.length){ _sessMigrated=true;
+            const _u={}; _fin.forEach(x=>{_u[x.id]=x;});
+            archiveRef.update(_u).then(()=>{
+              _fin.forEach(x=>{ if(!_archived.some(a=>a.id===x.id))_archived.push(x); });
+              db.sessions=(db.sessions||[]).filter(x=>x&&x.id===db.currentId);
+              save();
+            }).catch(e=>{ _sessMigrated=false; console.warn('archive 寫入失敗,歷史保留在 rooms',e); });
+          } else { _sessMigrated=true; }
+        }
         lastActivity=Date.now(); if(idlePrompted){idlePrompted=false;hideIdleBanner();}  // 別台在記=有活動,重設閒置
         if(typeof _schedSnap!=='undefined'&&_schedSnap===null)_schedSnap=schedMapNow();
         localStorage.setItem(KEY,JSON.stringify(db));
@@ -1280,7 +1308,16 @@ function confirmReseat(){
   save();updateForm();
   toast('✓ 第 '+curJ+' 將座位已設定,直播畫面切回實況');
 }
-function doEndSession(){ db.currentId=null; db.migi={}; save(); }
+function doEndSession(){
+  const s=curSession();
+  if(s && archiveRef){
+    archiveRef.child(s.id).set(s).then(()=>{
+      if(!_archived.some(a=>a.id===s.id))_archived.push(s);
+      db.sessions=(db.sessions||[]).filter(x=>x.id!==s.id);
+      db.currentId=null; db.migi={}; save();
+    }).catch(e=>{ db.currentId=null; db.migi={}; save(); console.warn('結束歸檔失敗,場留 rooms',e); });
+  } else { db.currentId=null; db.migi={}; save(); }
+}
 async function endSession(){
   const s=curSession();if(!s)return;
   const r=replay(s);
@@ -1293,7 +1330,9 @@ async function endSession(){
 }
 async function deleteSession(id){
   if(!await uiConfirm('刪除這場牌局?累積戰績會同步扣除。','刪除','取消'))return;
-  db.sessions=db.sessions.filter(s=>s.id!==id);
+  db.sessions=(db.sessions||[]).filter(s=>s.id!==id);
+  _archived=(_archived||[]).filter(s=>s.id!==id);
+  if(archiveRef)archiveRef.child(id).remove();
   if(db.currentId===id)db.currentId=null;
   save();
   toast('已刪除該場牌局');
@@ -2135,7 +2174,7 @@ function renderOverlay(){
     pill.textContent='● 自動輪播中 · 下一張:'+(nx.mode==='today'?'今日戰績':nx.mode==='schedule'?'接下來三週行程':nx.mode==='board'?'公布欄':'總累積排行'+(nx.page!=null&&slideSeq.filter(x=>x.mode==='lifetime').length>1?' 第'+(nx.page+1)+'頁':''));
   }else if(pill){pill.textContent='● 自動輪播中';}
 }
-const BUILD=75;                 // 每次改版 +1,用來偵測前後台版本不一致
+const BUILD=77;                 // 每次改版 +1,用來偵測前後台版本不一致
 function checkStale(){
   const el=document.getElementById('staleBanner');if(!el)return;
   const remote=+((typeof db!=='undefined'&&db&&db.build)||0);
@@ -2204,6 +2243,54 @@ function impactCard(card){
 }
 function flashOverlay(){document.querySelectorAll('.tile').forEach(t=>{t.classList.remove('flash');void t.offsetWidth;t.classList.add('flash')})}  // 只閃桌上的牌,小卡完全不動畫(避免大小跳動)
 
+/* ===== 年度封存 ===== */
+async function yearEndArchive(){
+  if(!fbReady){toast('尚未連線,無法封存');return;}
+  if(db.currentId){toast('請先結束進行中的牌局再封存');return;}
+  if(!yearbookRef){toast('尚未就緒');return;}
+  const label=((document.getElementById('yearLabel')||{}).value||'').trim()||String(new Date().getFullYear());
+  const key='y'+label.replace(/[^0-9A-Za-z]/g,'')+'_'+Date.now().toString(36);
+  if(!await uiConfirm('確定封存「'+label+'」年度並把所有分數歸零?<br>玩家名單會保留,歷史會凍結在年度榜可瀏覽。<br>(會先確認寫入成功才歸零)','封存並歸零','取消'))return;
+  const snap={ ts:Date.now(), label:label, standings:lifetimeStats(), sessions:allSessions(), adjustments:db.adjustments||[], baselines:db.baselines||{}, roster:db.roster||[] };
+  toast('封存中…');
+  yearbookRef.child(key).set(snap).then(()=>{
+    db.sessions=[]; db.adjustments=[]; db.baselines={}; db.currentId=null; db.migi={};
+    _archived=[]; _sessMigrated=true;
+    if(archiveRef)archiveRef.remove();
+    save();
+    toast('✓ 已封存「'+label+'」,分數歸零,新的一年開始!');
+    renderYearbooks(); const vv=document.getElementById('yearbookView'); if(vv)vv.innerHTML='';
+  }).catch(e=>{ toast('⚠️ 封存寫入失敗,未歸零(資料安全)'); console.error(e); });
+}
+function renderYearbooks(){
+  const el=document.getElementById('yearbookList'); if(!el)return;
+  if(!yearbookRef){el.innerHTML='尚未連線';return;}
+  const esc=x=>(''+(x==null?'':x)).replace(/[<>&]/g,'');
+  el.innerHTML='載入中…';
+  yearbookRef.once('value').then(s=>{
+    const v=s.val()||{}; const keys=Object.keys(v).sort((a,b)=>(v[b].ts||0)-(v[a].ts||0));
+    if(!keys.length){el.innerHTML='<div style="color:rgba(246,241,227,.5)">尚無年度封存。</div>';return;}
+    el.innerHTML=keys.map(k=>{ const y=v[k]; const d=new Date(y.ts||0);
+      return '<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid rgba(246,241,227,.12)">'
+        +'<span><b>'+esc(y.label||k)+'</b> <span style="color:rgba(246,241,227,.5);font-size:12px">('+((y.standings||[]).length)+'人・'+d.toISOString().slice(0,10)+')</span></span>'
+        +'<button class="btn btn-outline" style="padding:4px 14px" onclick="viewYearbook(\''+k+'\')">瀏覽</button></div>';
+    }).join('');
+  }).catch(e=>{el.innerHTML='讀取失敗:'+((e&&e.message)||e);});
+}
+function viewYearbook(k){
+  const el=document.getElementById('yearbookView'); if(!el||!yearbookRef)return;
+  const esc=x=>(''+(x==null?'':x)).replace(/[<>&]/g,''); const sign=v=>(v>0?'+':'')+(v||0);
+  el.innerHTML='載入中…';
+  yearbookRef.child(k).once('value').then(s=>{
+    const y=s.val(); if(!y){el.innerHTML='找不到該年度';return;}
+    const rows=(y.standings||[]).filter(p=>p.games>0||p.score!==0||p.jiangs).sort((a,b)=>(b.score||0)-(a.score||0));
+    let h='<h3 style="margin:6px 0">🏆 '+esc(y.label||k)+' 年度榜 <span style="font-size:12px;color:rgba(246,241,227,.5)">('+rows.length+'人)</span></h3>';
+    h+='<table><thead><tr><th>排名</th><th>玩家</th><th>將數</th><th>年度總分</th><th>自摸</th><th>胡牌</th><th>放槍</th></tr></thead><tbody>';
+    h+=rows.map((p,i)=>'<tr><td>'+(i+1)+'</td><td>'+esc(p.name)+'</td><td>'+(p.jiangs||0)+'</td><td>'+sign(p.score)+'</td><td>'+(p.zimo||0)+'</td><td>'+(p.ron||0)+'</td><td>'+(p.gun||0)+'</td></tr>').join('');
+    h+='</tbody></table>';
+    el.innerHTML=h;
+  }).catch(e=>{el.innerHTML='讀取失敗';});
+}
 /* ── 備份 ── */
 function exportData(){
   const blob=new Blob([JSON.stringify(db,null,2)],{type:'application/json'});
@@ -2478,7 +2565,7 @@ async function restoreBackup(k){
     await backupNow('還原前現況');
     const snap=await firebase.database().ref('mj_backups/'+ROOM_ID+'/'+k).once('value');
     const b=snap.val(); if(!b){toast('找不到該備份');return;}
-    db.roster=b.roster||[]; db.sessions=b.sessions||[]; db.adjustments=b.adjustments||[];
+    db.roster=b.roster||[]; db.sessions=b.sessions||[]; _sessMigrated=false; db.adjustments=b.adjustments||[];
     db.baselines=b.baselines||{}; db.currentId=b.currentId||null; db.schedule=b.schedule||[]; db.signups=b.signups||{};
     save();
     toast('✓ 已還原到 '+new Date(+k).toLocaleString());

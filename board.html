@@ -213,9 +213,12 @@ function loadStats(force){
   if(!statsLoaded) el.innerHTML='<div class="empty">載入戰績中… 🀄</div>';
   const R='rooms/'+ROOM_ID+'/';
   const ref=p=>firebase.database().ref(R+p).once('value');
-  Promise.all([ref('roster'),ref('sessions'),ref('adjustments'),ref('baselines')]).then(function(r){
+  const aref=firebase.database().ref('archive/'+ROOM_ID+'/sessions').once('value');
+  Promise.all([ref('roster'),ref('sessions'),ref('adjustments'),ref('baselines'),aref]).then(function(r){
     db.roster=asArray(r[0].val());
-    const sv=r[1].val(); db.sessions=Array.isArray(sv)?sv:Object.values(sv||{});
+    const sv=r[1].val(); const cur=Array.isArray(sv)?sv:Object.values(sv||{});
+    const arv=r[4].val(); const arch=arv?Object.keys(arv).map(k=>arv[k]).filter(Boolean):[];
+    const seen={}; db.sessions=[]; arch.concat(cur).forEach(s=>{ if(s&&s.id&&!seen[s.id]){seen[s.id]=1;db.sessions.push(s);} });
     const av=r[2].val(); db.adjustments=Array.isArray(av)?av:Object.values(av||{});
     db.baselines=r[3].val()||{};
     statsLoaded=true; statsLoading=false; renderStats();
