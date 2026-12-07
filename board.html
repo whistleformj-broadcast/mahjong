@@ -83,6 +83,13 @@ let curTab='schedule';
 let _fbReady=false, statsLoaded=false, statsLoading=false;
 
 function asArray(v){return Array.isArray(v)?v.filter(Boolean):Object.values(v||{}).filter(Boolean);}
+function normSess(s){ if(!s||typeof s!=='object')return s;
+  s.seats=s.seats||[];
+  s.hands=Array.isArray(s.hands)?s.hands:Object.values(s.hands||{});
+  s.penalties=Array.isArray(s.penalties)?s.penalties:Object.values(s.penalties||{});
+  s.seatings=Array.isArray(s.seatings)?s.seatings:Object.values(s.seatings||{});
+  s.seatings.forEach(x=>{ if(x)x.seats=Array.isArray(x.seats)?x.seats:Object.values(x.seats||{}); });
+  return s; }
 function esc(s){return (''+(s||'')).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 function skey(r){return (r&&(r.id||r.date))||'';}
 function okName(n){n=(''+n).trim();if(!n)return false;if(n==='-')return false;if(/^[0-9]$/.test(n))return false;return true;}
@@ -218,7 +225,7 @@ function loadStats(force){
     db.roster=asArray(r[0].val());
     const sv=r[1].val(); const cur=Array.isArray(sv)?sv:Object.values(sv||{});
     const arv=r[4].val(); const arch=arv?Object.keys(arv).map(k=>arv[k]).filter(Boolean):[];
-    const seen={}; db.sessions=[]; arch.concat(cur).forEach(s=>{ if(s&&s.id&&!seen[s.id]){seen[s.id]=1;db.sessions.push(s);} });
+    const seen={}; db.sessions=[]; arch.concat(cur).forEach(s=>{ if(s&&s.id&&!seen[s.id]){seen[s.id]=1;db.sessions.push(normSess(s));} });
     const av=r[2].val(); db.adjustments=Array.isArray(av)?av:Object.values(av||{});
     db.baselines=r[3].val()||{};
     statsLoaded=true; statsLoading=false; renderStats();
