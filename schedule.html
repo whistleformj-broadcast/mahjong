@@ -115,7 +115,7 @@ function esc(s){return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replac
 /* 只寫 schedule 節點,永遠不碰計分資料 */
 /* ── 變動 → LINE 群組通知(防洗版:停 4 秒才發一則完整行程)── */
 const LINE_NOTIFY_URL='https://script.google.com/macros/s/AKfycbwOC5F1c8O-dvYCUxKaqOen0l97Yw8KI-buHk8v9HsBrtTbhCC4aIh0zuz5MoYamZeI/exec';
-function lineNotify(msg){try{fetch(LINE_NOTIFY_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({notify:msg})});}catch(e){}}
+function lineNotify(msg){ /* 自動 LINE 通知已關閉(2026-12-08):報名/取消、行程變動都不再發,只保留 Apps Script 的「直播沒滿」提醒。要恢復:把原本的 fetch 寫回這裡 */ }
 function scheduleSummaryText(){
   const today=new Date();today.setHours(0,0,0,0);
   const end=new Date(today);end.setDate(end.getDate()+21);

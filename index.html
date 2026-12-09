@@ -381,7 +381,7 @@ body.greenscreen .ov-foot{display:none}
 
 <div id="idleBanner" style="display:none;position:fixed;top:0;left:0;right:0;z-index:99998;background:#D8A94E;color:#1a1a1a;text-align:center;padding:10px 12px;font-weight:800;font-size:15px;box-shadow:0 2px 10px rgba(0,0,0,.4)">⏰ 已閒置 20 分鐘。若已打完請按「結束本場」;再閒置 10 分鐘會自動結束並歸檔。 <button class="btn" style="padding:4px 12px;margin:0 4px" onclick="endSession()">結束本場</button> <button class="btn btn-outline" style="padding:4px 12px" onclick="dismissIdle()">繼續打</button></div>
   <div class="topbar">
-  <h1>🀄 麻將直播記分板 <span style="font-size:11px;color:#8FD0FF;font-weight:600;vertical-align:middle">v1207・b78歸檔正規化修正</span></h1>
+  <h1>🀄 麻將直播記分板 <span style="font-size:11px;color:#8FD0FF;font-weight:600;vertical-align:middle">v1209・b79公布欄搬出房間</span></h1>
   <span id="connBadge">⚪ 初始化中…</span><span id="scoreModeBadge">純計分模式</span>
   <span id="lastWriteInfo" style="font-size:11px;color:rgba(246,241,227,.5);margin-left:8px"></span>
   <div class="tabs">
@@ -851,7 +851,7 @@ let archiveRef=null, _archived=[], _sessMigrated=false;
 let yearbookRef=null;
 function allSessions(){ const seen={},out=[]; (_archived||[]).concat(db.sessions||[]).forEach(s=>{ if(s&&s.id&&!seen[s.id]){seen[s.id]=1;out.push(s);} }); return out; }
 function normalizeBoardObj(v){ v=(v&&typeof v==='object')?v:{}; v.slides=Array.isArray(v.slides)?v.slides:[]; if(typeof v.secs!=='number')v.secs=8; if(typeof v.on!=='boolean')v.on=false; return v; }
-function saveBoard(){ save(); }
+function saveBoard(){ if(boardRef){ boardRef.set(db.board||{slides:[],secs:8,on:false}); } else { save(); } }
 function normalize(d){
   d=d||{};
   d.build=+d.build||0;               // 版本序號(偵測前後台不一致)
@@ -941,14 +941,25 @@ function initStore(){
       fbRef=firebase.database().ref('rooms/'+ROOM_ID);
       archiveRef=firebase.database().ref('archive/'+ROOM_ID+'/sessions');
       yearbookRef=firebase.database().ref('archive/'+ROOM_ID+'/yearbooks');
+      boardRef=firebase.database().ref('boards/'+ROOM_ID);
+      boardRef.on('value',bs=>{ _boardCache=bs.val(); if(_boardCache!=null)db.board=normalizeBoardObj(_boardCache); if(typeof render==='function')try{render()}catch(e){} if(typeof renderBoardPreview==='function')try{renderBoardPreview()}catch(e){} });
       archiveRef.on('value',as=>{ const v=as.val(); const raw=v?Object.keys(v).map(k=>v[k]).filter(Boolean):[]; try{ _archived=normalize({sessions:raw}).sessions; }catch(e){ _archived=raw; console.error('archive normalize 失敗',e); } if(typeof render==='function')try{render()}catch(e){} });
       fbRef.on('value',snap=>{
         fbReady=true;
         applyingRemote=true;
         _cloudBuild=+((snap.val()||{}).build||0);
+        const _rawBoard=(snap.val()||{}).board;
         db=normalize(snap.val());
         applyingRemote=false;
+        if(_boardCache!=null)db.board=normalizeBoardObj(_boardCache);   // boards 節點有資料才以它為準;沒有(未搬成)就用房間的
         _pushed=JSON.parse(JSON.stringify(db));   // 與雲端同步的基準
+        /* ── 一次性公布欄搬家(硬化:先確認寫入 boards 成功,才從 rooms 移除)── */
+        if(!_boardMigrated && boardRef && fbReady){
+          if(_rawBoard && Array.isArray(_rawBoard.slides) && _rawBoard.slides.length){
+            _boardMigrated=true;
+            boardRef.set(normalizeBoardObj(_rawBoard)).then(()=>{ fbRef.child('board').remove(); }).catch(e=>{ _boardMigrated=false; console.warn('公布欄搬家失敗,保留在 rooms',e); });
+          } else { _boardMigrated=true; }
+        }
         /* ── 一次性歷史歸檔(硬化:先確認 archive 寫入成功,才從 rooms 移除;寫失敗則原地不動,歷史留 rooms)── */
         if(!_sessMigrated && archiveRef && fbReady && Array.isArray(db.sessions)){
           const _fin=db.sessions.filter(x=>x&&x.id&&x.id!==db.currentId);
@@ -998,7 +1009,7 @@ function buildSaveDiff(){
   const cur=JSON.parse(JSON.stringify(db));
   const prev=_pushed||{};
   const updates={};
-  const TOP=['roster','currentId','overlayPos','fontSummary','fontCards','fx','schedule','signups','adjustments','baselines','build','savedLayout','rescaled20','migi','special','board'];
+  const TOP=['roster','currentId','overlayPos','fontSummary','fontCards','fx','schedule','signups','adjustments','baselines','build','savedLayout','rescaled20','migi','special'];
   TOP.forEach(k=>{ if(JSON.stringify(cur[k])!==JSON.stringify(prev[k])) updates[k]=(cur[k]===undefined?null:cur[k]); });
   const cs=cur.sessions||[], ps=prev.sessions||[];
   if(cs.length<ps.length){ updates['sessions']=cs; }            // 有刪場 → 整包寫(較少見)
@@ -2174,7 +2185,7 @@ function renderOverlay(){
     pill.textContent='● 自動輪播中 · 下一張:'+(nx.mode==='today'?'今日戰績':nx.mode==='schedule'?'接下來三週行程':nx.mode==='board'?'公布欄':'總累積排行'+(nx.page!=null&&slideSeq.filter(x=>x.mode==='lifetime').length>1?' 第'+(nx.page+1)+'頁':''));
   }else if(pill){pill.textContent='● 自動輪播中';}
 }
-const BUILD=78;                 // 每次改版 +1,用來偵測前後台版本不一致
+const BUILD=79;                 // 每次改版 +1,用來偵測前後台版本不一致
 function checkStale(){
   const el=document.getElementById('staleBanner');if(!el)return;
   const remote=+((typeof db!=='undefined'&&db&&db.build)||0);
@@ -2293,7 +2304,8 @@ function viewYearbook(k){
 }
 /* ── 備份 ── */
 function exportData(){
-  const blob=new Blob([JSON.stringify(db,null,2)],{type:'application/json'});
+  const out=Object.assign({}, db, {sessions: allSessions()});   // 含歸檔的完整歷史,備份才完整
+  const blob=new Blob([JSON.stringify(out,null,2)],{type:'application/json'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);
   a.download='mahjong-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();
 }
@@ -2408,7 +2420,7 @@ async function bindLiveChat(){
 }
 /* ── 開播行程 → LINE 群組通知(經 Apps Script 中繼;防洗版:停 4 秒才發一則完整行程)── */
 const LINE_NOTIFY_URL='https://script.google.com/macros/s/AKfycbwOC5F1c8O-dvYCUxKaqOen0l97Yw8KI-buHk8v9HsBrtTbhCC4aIh0zuz5MoYamZeI/exec';
-function lineNotify(msg){try{fetch(LINE_NOTIFY_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({notify:msg})});}catch(e){}}
+function lineNotify(msg){ /* 自動 LINE 通知已關閉(2026-12-08),只保留 Apps Script 的「直播沒滿」提醒。要恢復:把原本的 fetch 寫回這裡 */ }
 /* 只通知「有變動的日子」(新增/異動/移除);防洗版:停 4 秒發一則 */
 function schedMapNow(){
   const today=new Date();today.setHours(0,0,0,0);
