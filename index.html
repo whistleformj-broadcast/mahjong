@@ -381,7 +381,7 @@ body.greenscreen .ov-foot{display:none}
 
 <div id="idleBanner" style="display:none;position:fixed;top:0;left:0;right:0;z-index:99998;background:#D8A94E;color:#1a1a1a;text-align:center;padding:10px 12px;font-weight:800;font-size:15px;box-shadow:0 2px 10px rgba(0,0,0,.4)">⏰ 已閒置 20 分鐘。若已打完請按「結束本場」;再閒置 10 分鐘會自動結束並歸檔。 <button class="btn" style="padding:4px 12px;margin:0 4px" onclick="endSession()">結束本場</button> <button class="btn btn-outline" style="padding:4px 12px" onclick="dismissIdle()">繼續打</button></div>
   <div class="topbar">
-  <h1>🀄 麻將直播記分板 <span style="font-size:11px;color:#8FD0FF;font-weight:600;vertical-align:middle">v1209・b79公布欄搬出房間</span></h1>
+  <h1>🀄 麻將直播記分板 <span style="font-size:11px;color:#8FD0FF;font-weight:600;vertical-align:middle">v1210・b80歷史/公布欄改載入一次(省重連流量)</span></h1>
   <span id="connBadge">⚪ 初始化中…</span><span id="scoreModeBadge">純計分模式</span>
   <span id="lastWriteInfo" style="font-size:11px;color:rgba(246,241,227,.5);margin-left:8px"></span>
   <div class="tabs">
@@ -848,10 +848,13 @@ function toast(msg){
 }
 let boardRef=null, _boardCache=null, _boardMigrated=false;
 let archiveRef=null, _archived=[], _sessMigrated=false;
+let _lastBoardVer=-1, _prevSessCount=-1;
 let yearbookRef=null;
 function allSessions(){ const seen={},out=[]; (_archived||[]).concat(db.sessions||[]).forEach(s=>{ if(s&&s.id&&!seen[s.id]){seen[s.id]=1;out.push(s);} }); return out; }
 function normalizeBoardObj(v){ v=(v&&typeof v==='object')?v:{}; v.slides=Array.isArray(v.slides)?v.slides:[]; if(typeof v.secs!=='number')v.secs=8; if(typeof v.on!=='boolean')v.on=false; return v; }
-function saveBoard(){ if(boardRef){ boardRef.set(db.board||{slides:[],secs:8,on:false}); } else { save(); } }
+function loadArchive(){ if(!archiveRef)return; archiveRef.once('value').then(as=>{ const v=as.val(); const raw=v?Object.keys(v).map(k=>v[k]).filter(Boolean):[]; try{ _archived=normalize({sessions:raw}).sessions; }catch(e){ _archived=raw; } if(typeof render==='function')try{render()}catch(e){} }).catch(e=>{}); }
+function loadBoard(){ if(!boardRef)return; boardRef.once('value').then(bs=>{ _boardCache=bs.val(); if(_boardCache!=null)db.board=normalizeBoardObj(_boardCache); if(typeof render==='function')try{render()}catch(e){} if(typeof renderBoardPreview==='function')try{renderBoardPreview()}catch(e){} }).catch(e=>{}); }
+function saveBoard(){ db.boardVer=(db.boardVer||0)+1; _lastBoardVer=db.boardVer; if(boardRef){ boardRef.set(db.board||{slides:[],secs:8,on:false}); } save(); }
 function normalize(d){
   d=d||{};
   d.build=+d.build||0;               // 版本序號(偵測前後台不一致)
@@ -866,6 +869,7 @@ function normalize(d){
   d.board.slides=Array.isArray(d.board.slides)?d.board.slides:[];
   if(typeof d.board.secs!=='number')d.board.secs=8;
   if(typeof d.board.on!=='boolean')d.board.on=false;
+  if(typeof d.boardVer!=='number')d.boardVer=0;
   d.adjustments=Array.isArray(d.adjustments)?d.adjustments:[];
   d.baselines=(d.baselines&&typeof d.baselines==='object')?d.baselines:{};              // 每日報名名單
   d.roster=Array.isArray(d.roster)?d.roster:Object.values(d.roster||{});
@@ -942,8 +946,8 @@ function initStore(){
       archiveRef=firebase.database().ref('archive/'+ROOM_ID+'/sessions');
       yearbookRef=firebase.database().ref('archive/'+ROOM_ID+'/yearbooks');
       boardRef=firebase.database().ref('boards/'+ROOM_ID);
-      boardRef.on('value',bs=>{ _boardCache=bs.val(); if(_boardCache!=null)db.board=normalizeBoardObj(_boardCache); if(typeof render==='function')try{render()}catch(e){} if(typeof renderBoardPreview==='function')try{renderBoardPreview()}catch(e){} });
-      archiveRef.on('value',as=>{ const v=as.val(); const raw=v?Object.keys(v).map(k=>v[k]).filter(Boolean):[]; try{ _archived=normalize({sessions:raw}).sessions; }catch(e){ _archived=raw; console.error('archive normalize 失敗',e); } if(typeof render==='function')try{render()}catch(e){} });
+      loadBoard();      // 只載入一次,之後只在 boardVer 變動時重抓(不隨重連)
+      loadArchive();    // 只載入一次,之後只在牌局離開房間時重抓(不隨重連)
       fbRef.on('value',snap=>{
         fbReady=true;
         applyingRemote=true;
@@ -957,7 +961,7 @@ function initStore(){
         if(!_boardMigrated && boardRef && fbReady){
           if(_rawBoard && Array.isArray(_rawBoard.slides) && _rawBoard.slides.length){
             _boardMigrated=true;
-            boardRef.set(normalizeBoardObj(_rawBoard)).then(()=>{ fbRef.child('board').remove(); }).catch(e=>{ _boardMigrated=false; console.warn('公布欄搬家失敗,保留在 rooms',e); });
+            boardRef.set(normalizeBoardObj(_rawBoard)).then(()=>{ fbRef.child('board').remove(); loadBoard(); }).catch(e=>{ _boardMigrated=false; console.warn('公布欄搬家失敗,保留在 rooms',e); });
           } else { _boardMigrated=true; }
         }
         /* ── 一次性歷史歸檔(硬化:先確認 archive 寫入成功,才從 rooms 移除;寫失敗則原地不動,歷史留 rooms)── */
@@ -972,6 +976,8 @@ function initStore(){
             }).catch(e=>{ _sessMigrated=false; console.warn('archive 寫入失敗,歷史保留在 rooms',e); });
           } else { _sessMigrated=true; }
         }
+        if(typeof db.boardVer==='number'){ if(_lastBoardVer!==-1 && db.boardVer!==_lastBoardVer)loadBoard(); _lastBoardVer=db.boardVer; }   // 公布欄改版才重抓
+        const _sc=(db.sessions||[]).length; if(_prevSessCount!==-1 && _sc<_prevSessCount)loadArchive(); _prevSessCount=_sc;   // 有牌局離開房間(結束/歸檔)才重抓歷史
         lastActivity=Date.now(); if(idlePrompted){idlePrompted=false;hideIdleBanner();}  // 別台在記=有活動,重設閒置
         if(typeof _schedSnap!=='undefined'&&_schedSnap===null)_schedSnap=schedMapNow();
         localStorage.setItem(KEY,JSON.stringify(db));
@@ -1009,7 +1015,7 @@ function buildSaveDiff(){
   const cur=JSON.parse(JSON.stringify(db));
   const prev=_pushed||{};
   const updates={};
-  const TOP=['roster','currentId','overlayPos','fontSummary','fontCards','fx','schedule','signups','adjustments','baselines','build','savedLayout','rescaled20','migi','special'];
+  const TOP=['roster','currentId','overlayPos','fontSummary','fontCards','fx','schedule','signups','adjustments','baselines','build','savedLayout','rescaled20','migi','special','boardVer'];
   TOP.forEach(k=>{ if(JSON.stringify(cur[k])!==JSON.stringify(prev[k])) updates[k]=(cur[k]===undefined?null:cur[k]); });
   const cs=cur.sessions||[], ps=prev.sessions||[];
   if(cs.length<ps.length){ updates['sessions']=cs; }            // 有刪場 → 整包寫(較少見)
@@ -2185,7 +2191,7 @@ function renderOverlay(){
     pill.textContent='● 自動輪播中 · 下一張:'+(nx.mode==='today'?'今日戰績':nx.mode==='schedule'?'接下來三週行程':nx.mode==='board'?'公布欄':'總累積排行'+(nx.page!=null&&slideSeq.filter(x=>x.mode==='lifetime').length>1?' 第'+(nx.page+1)+'頁':''));
   }else if(pill){pill.textContent='● 自動輪播中';}
 }
-const BUILD=79;                 // 每次改版 +1,用來偵測前後台版本不一致
+const BUILD=80;                 // 每次改版 +1,用來偵測前後台版本不一致
 function checkStale(){
   const el=document.getElementById('staleBanner');if(!el)return;
   const remote=+((typeof db!=='undefined'&&db&&db.build)||0);
