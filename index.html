@@ -381,7 +381,7 @@ body.greenscreen .ov-foot{display:none}
 
 <div id="idleBanner" style="display:none;position:fixed;top:0;left:0;right:0;z-index:99998;background:#D8A94E;color:#1a1a1a;text-align:center;padding:10px 12px;font-weight:800;font-size:15px;box-shadow:0 2px 10px rgba(0,0,0,.4)">⏰ 已閒置 20 分鐘。若已打完請按「結束本場」;再閒置 10 分鐘會自動結束並歸檔。 <button class="btn" style="padding:4px 12px;margin:0 4px" onclick="endSession()">結束本場</button> <button class="btn btn-outline" style="padding:4px 12px" onclick="dismissIdle()">繼續打</button></div>
   <div class="topbar">
-  <h1>🀄 麻將直播記分板 <span style="font-size:11px;color:#8FD0FF;font-weight:600;vertical-align:middle">v1210・b80歷史/公布欄改載入一次(省重連流量)</span></h1>
+  <h1>🀄 麻將直播記分板 <span style="font-size:11px;color:#8FD0FF;font-weight:600;vertical-align:middle">v1214・b84備份修正+新增一週+列表標示</span></h1>
   <span id="connBadge">⚪ 初始化中…</span><span id="scoreModeBadge">純計分模式</span>
   <span id="lastWriteInfo" style="font-size:11px;color:rgba(246,241,227,.5);margin-left:8px"></span>
   <div class="tabs">
@@ -565,7 +565,7 @@ body.greenscreen .ov-foot{display:none}
     <h2>📅 開播行程</h2>
     <div style="font-size:13px;color:rgba(246,241,227,.7);line-height:1.7;margin-bottom:14px">填未來的開播日,輪播會顯示「接下來三週」讓觀眾知道哪幾天有開、當天確定有誰。<br>狀態:確定開 / 暫定 / 休息。只會顯示今天起 21 天內的行程。</div>
     <div id="scheduleList"></div>
-    <div class="btnrow"><button class="btn btn-outline" onclick="addScheduleRow()">＋ 新增一天</button></div>
+    <div class="btnrow"><button class="btn btn-outline" onclick="addScheduleRow()">＋ 新增一天</button><button class="btn btn-outline" onclick="addWeekRows()" style="margin-left:6px">📅 新增一週(必帶)</button></div>
   </div>
 </div>
 
@@ -848,12 +848,14 @@ function toast(msg){
 }
 let boardRef=null, _boardCache=null, _boardMigrated=false;
 let archiveRef=null, _archived=[], _sessMigrated=false;
-let _lastBoardVer=-1, _prevSessCount=-1;
+let _lastBoardVer=-1, _lastArchiveVer=-1, _prevSessCount=-1, _bkN=0;
 let yearbookRef=null;
 function allSessions(){ const seen={},out=[]; (_archived||[]).concat(db.sessions||[]).forEach(s=>{ if(s&&s.id&&!seen[s.id]){seen[s.id]=1;out.push(s);} }); return out; }
 function normalizeBoardObj(v){ v=(v&&typeof v==='object')?v:{}; v.slides=Array.isArray(v.slides)?v.slides:[]; if(typeof v.secs!=='number')v.secs=8; if(typeof v.on!=='boolean')v.on=false; return v; }
-function loadArchive(){ if(!archiveRef)return; archiveRef.once('value').then(as=>{ const v=as.val(); const raw=v?Object.keys(v).map(k=>v[k]).filter(Boolean):[]; try{ _archived=normalize({sessions:raw}).sessions; }catch(e){ _archived=raw; } if(typeof render==='function')try{render()}catch(e){} }).catch(e=>{}); }
-function loadBoard(){ if(!boardRef)return; boardRef.once('value').then(bs=>{ _boardCache=bs.val(); if(_boardCache!=null)db.board=normalizeBoardObj(_boardCache); if(typeof render==='function')try{render()}catch(e){} if(typeof renderBoardPreview==='function')try{renderBoardPreview()}catch(e){} }).catch(e=>{}); }
+function _cacheArch(){ try{localStorage.setItem('mj_arch_'+ROOM_ID,JSON.stringify({ver:_lastArchiveVer,data:_archived}))}catch(e){} }
+function bumpArchiveVer(){ db.archiveVer=(db.archiveVer||0)+1; _lastArchiveVer=db.archiveVer; _cacheArch(); }
+function loadArchive(ver){ if(!archiveRef)return; archiveRef.once('value').then(as=>{ const v=as.val(); const raw=v?Object.keys(v).map(k=>v[k]).filter(Boolean):[]; try{ _archived=normalize({sessions:raw}).sessions; }catch(e){ _archived=raw; } if(typeof ver==='number')_lastArchiveVer=ver; _cacheArch(); if(typeof render==='function')try{render()}catch(e){} }).catch(e=>{}); }
+function loadBoard(ver){ if(!boardRef)return; boardRef.once('value').then(bs=>{ _boardCache=bs.val(); if(_boardCache!=null)db.board=normalizeBoardObj(_boardCache); if(typeof ver==='number')_lastBoardVer=ver; try{localStorage.setItem('mj_board_'+ROOM_ID,JSON.stringify({ver:_lastBoardVer,data:_boardCache}))}catch(e){} if(typeof render==='function')try{render()}catch(e){} if(typeof renderBoardPreview==='function')try{renderBoardPreview()}catch(e){} }).catch(e=>{}); }
 function saveBoard(){ db.boardVer=(db.boardVer||0)+1; _lastBoardVer=db.boardVer; if(boardRef){ boardRef.set(db.board||{slides:[],secs:8,on:false}); } save(); }
 function normalize(d){
   d=d||{};
@@ -870,6 +872,7 @@ function normalize(d){
   if(typeof d.board.secs!=='number')d.board.secs=8;
   if(typeof d.board.on!=='boolean')d.board.on=false;
   if(typeof d.boardVer!=='number')d.boardVer=0;
+  if(typeof d.archiveVer!=='number')d.archiveVer=0;
   d.adjustments=Array.isArray(d.adjustments)?d.adjustments:[];
   d.baselines=(d.baselines&&typeof d.baselines==='object')?d.baselines:{};              // 每日報名名單
   d.roster=Array.isArray(d.roster)?d.roster:Object.values(d.roster||{});
@@ -946,8 +949,8 @@ function initStore(){
       archiveRef=firebase.database().ref('archive/'+ROOM_ID+'/sessions');
       yearbookRef=firebase.database().ref('archive/'+ROOM_ID+'/yearbooks');
       boardRef=firebase.database().ref('boards/'+ROOM_ID);
-      loadBoard();      // 只載入一次,之後只在 boardVer 變動時重抓(不隨重連)
-      loadArchive();    // 只載入一次,之後只在牌局離開房間時重抓(不隨重連)
+      try{ const c=JSON.parse(localStorage.getItem('mj_arch_'+ROOM_ID)); if(c&&Array.isArray(c.data)){ _archived=c.data; _lastArchiveVer=(typeof c.ver==='number')?c.ver:-1; } }catch(e){}
+      try{ const c=JSON.parse(localStorage.getItem('mj_board_'+ROOM_ID)); if(c&&c.data!=null){ _boardCache=c.data; db.board=normalizeBoardObj(c.data); _lastBoardVer=(typeof c.ver==='number')?c.ver:-1; } }catch(e){}
       fbRef.on('value',snap=>{
         fbReady=true;
         applyingRemote=true;
@@ -972,12 +975,12 @@ function initStore(){
             archiveRef.update(_u).then(()=>{
               _fin.forEach(x=>{ if(!_archived.some(a=>a.id===x.id))_archived.push(x); });
               db.sessions=(db.sessions||[]).filter(x=>x&&x.id===db.currentId);
-              save();
+              bumpArchiveVer(); save();
             }).catch(e=>{ _sessMigrated=false; console.warn('archive 寫入失敗,歷史保留在 rooms',e); });
           } else { _sessMigrated=true; }
         }
-        if(typeof db.boardVer==='number'){ if(_lastBoardVer!==-1 && db.boardVer!==_lastBoardVer)loadBoard(); _lastBoardVer=db.boardVer; }   // 公布欄改版才重抓
-        const _sc=(db.sessions||[]).length; if(_prevSessCount!==-1 && _sc<_prevSessCount)loadArchive(); _prevSessCount=_sc;   // 有牌局離開房間(結束/歸檔)才重抓歷史
+        { const bv=(typeof db.boardVer==='number')?db.boardVer:0; if(bv!==_lastBoardVer){ _lastBoardVer=bv; loadBoard(bv); } }   // 公布欄改版才重抓(否則用本機快取)
+        { const av=(typeof db.archiveVer==='number')?db.archiveVer:0; if(av!==_lastArchiveVer){ _lastArchiveVer=av; loadArchive(av); } }   // 歷史有變才重抓(否則用本機快取)
         lastActivity=Date.now(); if(idlePrompted){idlePrompted=false;hideIdleBanner();}  // 別台在記=有活動,重設閒置
         if(typeof _schedSnap!=='undefined'&&_schedSnap===null)_schedSnap=schedMapNow();
         localStorage.setItem(KEY,JSON.stringify(db));
@@ -1015,7 +1018,7 @@ function buildSaveDiff(){
   const cur=JSON.parse(JSON.stringify(db));
   const prev=_pushed||{};
   const updates={};
-  const TOP=['roster','currentId','overlayPos','fontSummary','fontCards','fx','schedule','signups','adjustments','baselines','build','savedLayout','rescaled20','migi','special','boardVer'];
+  const TOP=['roster','currentId','overlayPos','fontSummary','fontCards','fx','schedule','signups','adjustments','baselines','build','savedLayout','rescaled20','migi','special','boardVer','archiveVer'];
   TOP.forEach(k=>{ if(JSON.stringify(cur[k])!==JSON.stringify(prev[k])) updates[k]=(cur[k]===undefined?null:cur[k]); });
   const cs=cur.sessions||[], ps=prev.sessions||[];
   if(cs.length<ps.length){ updates['sessions']=cs; }            // 有刪場 → 整包寫(較少見)
@@ -1331,7 +1334,7 @@ function doEndSession(){
     archiveRef.child(s.id).set(s).then(()=>{
       if(!_archived.some(a=>a.id===s.id))_archived.push(s);
       db.sessions=(db.sessions||[]).filter(x=>x.id!==s.id);
-      db.currentId=null; db.migi={}; save();
+      db.currentId=null; db.migi={}; bumpArchiveVer(); save();
     }).catch(e=>{ db.currentId=null; db.migi={}; save(); console.warn('結束歸檔失敗,場留 rooms',e); });
   } else { db.currentId=null; db.migi={}; save(); }
 }
@@ -1351,7 +1354,7 @@ async function deleteSession(id){
   _archived=(_archived||[]).filter(s=>s.id!==id);
   if(archiveRef)archiveRef.child(id).remove();
   if(db.currentId===id)db.currentId=null;
-  save();
+  bumpArchiveVer(); save();
   toast('已刪除該場牌局');
 }
 
@@ -2191,7 +2194,7 @@ function renderOverlay(){
     pill.textContent='● 自動輪播中 · 下一張:'+(nx.mode==='today'?'今日戰績':nx.mode==='schedule'?'接下來三週行程':nx.mode==='board'?'公布欄':'總累積排行'+(nx.page!=null&&slideSeq.filter(x=>x.mode==='lifetime').length>1?' 第'+(nx.page+1)+'頁':''));
   }else if(pill){pill.textContent='● 自動輪播中';}
 }
-const BUILD=80;                 // 每次改版 +1,用來偵測前後台版本不一致
+const BUILD=84;                 // 每次改版 +1,用來偵測前後台版本不一致
 function checkStale(){
   const el=document.getElementById('staleBanner');if(!el)return;
   const remote=+((typeof db!=='undefined'&&db&&db.build)||0);
@@ -2274,7 +2277,7 @@ async function yearEndArchive(){
     db.sessions=[]; db.adjustments=[]; db.baselines={}; db.currentId=null; db.migi={};
     _archived=[]; _sessMigrated=true;
     if(archiveRef)archiveRef.remove();
-    save();
+    bumpArchiveVer(); save();
     toast('✓ 已封存「'+label+'」,分數歸零,新的一年開始!');
     renderYearbooks(); const vv=document.getElementById('yearbookView'); if(vv)vv.innerHTML='';
   }).catch(e=>{ toast('⚠️ 封存寫入失敗,未歸零(資料安全)'); console.error(e); });
@@ -2470,6 +2473,29 @@ function addScheduleRow(){
   db.schedule.sort((a,b)=>((a.date||'')+' '+(a.time||'')).localeCompare((b.date||'')+' '+(b.time||'')));
   save();
 }
+/* 一鍵新增一週:週一~週日每天 19:00 + 週六/週日各加 14:00,全部預設「確定開」。重複按會接續排下一週。 */
+function addWeekRows(){
+  db.schedule=db.schedule||[];
+  const iso=d=>{ const y=d.getFullYear(),m=('0'+(d.getMonth()+1)).slice(-2),dd=('0'+d.getDate()).slice(-2); return y+'-'+m+'-'+dd; };
+  const today=new Date(); today.setHours(0,0,0,0);
+  let latest=null;
+  db.schedule.forEach(r=>{ if(r&&r.date){ const d=new Date(r.date+'T00:00:00'); if(d>=today && (!latest||d>latest))latest=d; } });
+  let cand=new Date(today);
+  if(latest){ cand=new Date(latest); cand.setDate(cand.getDate()+1); }
+  const dow=cand.getDay(); cand.setDate(cand.getDate()+((dow===1)?0:((8-dow)%7)));   // 推到週一
+  const has=(date,time)=>db.schedule.some(r=>r&&r.date===date&&(r.time||'')===time);
+  let added=0, nid=Date.now();
+  for(let i=0;i<7;i++){
+    const day=new Date(cand); day.setDate(day.getDate()+i);
+    const ds=iso(day), wd=day.getDay();                 // 0=日,6=六
+    const times=['19:00']; if(wd===6||wd===0)times.push('14:00');
+    times.forEach(t=>{ if(!has(ds,t)){ db.schedule.push({id:'s'+(nid++).toString(36),date:ds,status:'open',time:t,note:''}); added++; } });
+  }
+  db.schedule.sort((a,b)=>((a.date||'')+' '+(a.time||'')).localeCompare((b.date||'')+' '+(b.time||'')));
+  save();
+  if(typeof renderScheduleEditor==='function')renderScheduleEditor();
+  if(typeof toast==='function')toast(added?('已新增一週・'+added+' 場('+iso(cand)+' 起)'):'這一週已經排過了');
+}
 function updateScheduleField(idx,field,val){
   if(!db.schedule||!db.schedule[idx])return;
   db.schedule[idx][field]=val;
@@ -2534,24 +2560,29 @@ function clearBaseline(pid){
   if(!confirm('清除「'+nm+'」的已歸檔累計?會從總分扣掉這些數字。'))return;
   delete db.baselines[pid];save();
 }
-async function backupNow(reason,pinned){
+async function backupNow(reason,pinned,full){
   if(!fbReady||typeof firebase==='undefined')return false;
   try{
     const ts=Date.now();
-    const snap={ts:ts,reason:reason||'',pinned:!!pinned,roster:db.roster||[],sessions:allSessions(),adjustments:db.adjustments||[],baselines:db.baselines||{},currentId:db.currentId||null,schedule:db.schedule||[],signups:db.signups||{}};
+    // 自動備份(每把)存精簡的「當下狀態」即可;完整歷史安全在 archive。只有 full=true(手動)才存完整歷史。
+    const sess = full ? allSessions() : (db.sessions||[]);
+    const snap={ts:ts,reason:reason||'',pinned:!!pinned,full:!!full,roster:db.roster||[],sessions:sess,adjustments:db.adjustments||[],baselines:db.baselines||{},currentId:db.currentId||null,schedule:db.schedule||[],signups:db.signups||{}};
     const bref=firebase.database().ref('mj_backups/'+ROOM_ID);
-    await bref.child(''+ts).set(snap);
-    const all=await bref.once('value');
-    const val=all.val()||{};
-    const autoKeys=Object.keys(val).filter(k=>!(val[k]&&val[k].pinned)).sort();  // 只清非釘選
-    for(let i=0;i<autoKeys.length-20;i++){ bref.child(autoKeys[i]).remove(); }
+    await bref.child(''+ts).set(snap);   // 寫入免費
+    // 節流:不是每把都讀整包來修剪,每 5 筆讀一次就好(節省下載量)
+    if((++_bkN % 5)===0){
+      const all=await bref.once('value');
+      const val=all.val()||{};
+      const autoKeys=Object.keys(val).filter(k=>!(val[k]&&val[k].pinned)).sort();  // 只清非釘選
+      for(let i=0;i<autoKeys.length-20;i++){ bref.child(autoKeys[i]).remove(); }
+    }
     return true;
   }catch(e){ console.error('backup failed',e); if(!window._bkWarned){window._bkWarned=1; if(typeof toast==='function')toast('⚠️ 備份寫入失敗(可能需開放 mj_backups 規則)'); } return false; }
 }
 async function forceBackup(){
   if(!fbReady){toast('尚未連線,無法備份');return;}
   toast('備份中…');
-  const ok=await backupNow('📌 手動備份',true);
+  const ok=await backupNow('📌 手動備份',true,true);
   if(ok){toast('✓ 已強制存一筆(釘選,不會被自動清除)'); renderBackups();}
 }
 async function deleteBackup(k){
@@ -2573,7 +2604,7 @@ async function renderBackups(){
       const ns=(b.sessions||[]).length; const rs=(''+(b.reason||'')).replace(/[<>]/g,'');
       const pin=b.pinned?'<span style="color:var(--gold)">📌</span> ':'';
       const delBtn=b.pinned?' <button class="btn btn-outline" style="padding:3px 8px;color:#F0A79F;border-color:rgba(196,68,59,.5)" onclick="deleteBackup(\''+k+'\')">刪</button>':'';
-      return '<tr><td style="text-align:left;padding:5px 0">'+pin+t+' <span style="color:rgba(246,241,227,.5)">('+ns+'場・'+rs+')</span></td><td style="text-align:right;white-space:nowrap"><button class="btn btn-outline" style="padding:3px 10px" onclick="restoreBackup(\''+k+'\')">還原</button>'+delBtn+'</td></tr>';
+      return '<tr><td style="text-align:left;padding:5px 0">'+pin+t+' <span style="color:rgba(246,241,227,.5)">('+(b.full===false?'當下存檔':ns+'場')+'・'+rs+')</span></td><td style="text-align:right;white-space:nowrap"><button class="btn btn-outline" style="padding:3px 10px" onclick="restoreBackup(\''+k+'\')">還原</button>'+delBtn+'</td></tr>';
     }).join('')+'</tbody></table>';
   }catch(e){ el.innerHTML='<div style="color:#F0A79F">讀取備份失敗:'+((e&&e.message)||e)+'</div>'; }
 }
